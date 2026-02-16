@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""
+Defer - Schedule shell commands for later execution.
+
+Usage:
+    defer              Enter capture mode (interactive)
+    defer list         Show pending/failed tasks
+    defer cancel <id>  Cancel a pending task
+    defer logs <id>    Show stdout/stderr for a task
+    defer install      Set up launchd agent and directory structure
+    defer uninstall    Remove launchd agent
+    defer status       Check if the execution engine is running
+"""
+
+import sys
+import os
+import argparse
+
+# Add the cli directory to Python path so lib/ is importable
+CLI_DIR = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, CLI_DIR)
+
+from lib.database import DeferDB
+from lib.capture import run_capture_mode
+from lib.plist import install_agent, uninstall_agent, check_agent_status
+from lib.formatting import print_task_list, print_task_logs
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        prog='defer',
+        description='Stage terminal commands and schedule them for future execution.',
+    )
+    subparsers = parser.add_subparsers(dest='command')
+
+    # defer list
+    list_parser = subparsers.add_parser('list', help='Show pending and recent tasks')
+    list_parser.add_argument('--all', '-a', action='store_true', help='Show all tasks including completed')
+    list_parser.add_argument('--failed', '-f', action='store_true', help='Show only failed tasks')
+
+    # defer cancel <id>
+    cancel_parser = subparsers.add_parser('cancel', help='Cancel a pending task')
+    cancel_parser.add_argument('task_id', type=int, help='Task ID to cancel')
+
+    # defer logs <id>
+    logs_parser = subparsers.add_parser('logs', help='Show logs for a task')
+    logs_parser.add_argument('task_id', type=int, help='Task ID')
+    logs_parser.add_argument('--stderr', action='store_true', help='Show only stderr')
+    logs_parser.add_argument('--stdout', action='store_true', help='Show only stdout')
+
+    # defer install
+    subparsers.add_parser('install', help='Set up launchd agent and directories')
+
+    # defer uninstall
+    subparsers.add_parser('uninstall', help='Remove launchd agent')
+
+    # defer status
+    subparsers.add_parser('status', help='Check if execution engine is running')
+
+    args = parser.parse_args()
+
+    if args.command is None:
+        # No subcommand -> enter capture mode
+        run_capture_mode()
+    elif args.command == 'list':
+        db = DeferDB()
+        tasks = db.list_tasks(show_all=args.all, failed_only=args.failed)
+        print_task_list(tasks)
+        db.close()
+    elif args.command == 'cancel':
+        db = DeferDB()
+        db.cancel_task(args.task_id)
+        db.close()
+    elif args.command == 'logs':
+        db = DeferDB()
+        task = db.get_task(args.task_id)
+        if task is None:
+            print(f"Task #{args.task_id} not found.")
+            sys.exit(1)
+        logs = db.get_task_logs(args.task_id)
+        print_task_logs(logs, stderr_only=args.stderr, stdout_only=args.stdout)
+        db.close()
+    elif args.command == 'install':
+        install_agent()
+    elif args.command == 'uninstall':
+        uninstall_agent()
+    elif args.command == 'status':
+        check_agent_status()
+
+
+if __name__ == '__main__':
+    main()
